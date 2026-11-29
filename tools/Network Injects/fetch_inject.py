@@ -14,6 +14,11 @@ Examples assume 192.168.50.1 is the IP of this host's interface
 
 There is code in here used during development. It's all pretty readable but not pretty nice.
 
+Update: 2026-11-29- 
+  Added experimental second payload support.
+  Added support for manifest files and setting content types.
+  Spent a bit more time with the DHCP inject
+
 
 HTTP[S] INJECT:--------------------------------------------------------------------------------
 Use a dedicated Ethernet segment between this host and the set top box. ie: Plug the box into this host.
@@ -37,7 +42,10 @@ This can break your box unless you know how to recover it.
 Example 3 (read current /root/yx_config_user.ini values so you know how to fix if you break it):
     sudo python3 fetch_inject.py --host-ip 192.168.50.1 --show-homepage --via-page  --save orig_homepage.conf --log events.jsonl
 
-Example 4 (set homepage back to original, according to the test box. Yours might be different. CAUTION):
+Example 4 (On a Layer2 network, issue an IP, set homepage_url to us, inject a payload. Payload active on next reboot)
+    sudo python3 fetch_inject.py --host-ip 192.168.50.1 --dhcp-option 64='mw.fetchtv.com.au/sui_redirect'  --payload-route '*sui_redirect*' --payload payload_persist.js --log events.jsonl 
+
+Example 5 (set homepage back to original, according to the test box. Yours might be different. CAUTION):
     sudo python3 fetch_inject.py --host-ip 192.168.50.1 --dhcp-option 64='file:///home/fetchtv/sui/internet_test_redirect.html' --log events.jsonl
 
 """
@@ -67,6 +75,7 @@ class EventLog:
         self.path = path
         self.seq = 0
         self.stream = None
+        self._closed = False
         if path:
             self.stream = open(path, "a", encoding="utf-8")
 
@@ -81,12 +90,18 @@ class EventLog:
         rec.update(fields)
         line = json.dumps(rec, separators=(",", ":"))
         print(line, flush=True)
-        if self.stream:
-            self.stream.write(line + "\n")
-            self.stream.flush()
+        if self.stream and not self._closed:
+            try:
+                self.stream.write(line + "\n")
+                self.stream.flush()
+            except (ValueError, OSError):
+                # stream already closed during shutdown (a trailing beacon races
+                # events.close()); the line still went to stdout.
+                self._closed = True
 
     def close(self):
         if self.stream:
+            self._closed = True
             self.stream.close()
 
 
@@ -326,6 +341,10 @@ async def handle_client(reader, writer, events, opts, sni_state):
                 body = opts.payload_path.read_bytes()
                 ctype = "application/javascript"
                 status = "200 OK"
+            elif path == "/payload2.js" and opts.payload2:
+                body = opts.payload2.read_bytes()
+                ctype = "application/javascript"
+                status = "200 OK"
             elif path.startswith("/log"):
                 q = path.split("?", 1)[1] if "?" in path else ""
                 events.log("beacon", client_ip=client_ip, query=q)
@@ -342,7 +361,15 @@ async def handle_client(reader, writer, events, opts, sni_state):
             elif (opts.payload_route and
                   fnmatch_path(path, opts.payload_route)):
                 route = opts.payload_route
-                if opts.inline and opts.payload_path:
+                if (opts.payload_type if hasattr(opts, "payload_type") else False) == "raw":
+                    body = opts.payload_path.read_bytes()
+                    if opts.payload_mime:
+                        ctype = opts.payload_mime
+                    elif opts.payload_path.suffix == ".appcache":
+                        ctype = "text/cache-manifest"
+                    else:
+                        ctype = "text/plain"
+                elif opts.inline and opts.payload_path:
                     js = opts.payload_path.read_text(encoding="utf-8",
                                                      errors="replace")
                     body = ("<!doctype html><html><head><meta charset='utf-8'>"
@@ -353,8 +380,39 @@ async def handle_client(reader, writer, events, opts, sni_state):
                             "<title>bridge test</title></head><body>"
                             "<script src='/payload.js'></script>"
                             "</body></html>").encode("utf-8") if route else b""
-                ctype = "text/html"
+                if (opts.payload_type if hasattr(opts, "payload_type") else False) != "raw":
+                    ctype = "text/html"
                 status = "200 OK"
+                events.log("serve", client_ip=client_ip, path=path,
+                           bytes=len(body), ctype=ctype)
+            elif (opts.payload_route2 and
+                  fnmatch_path(path, opts.payload_route2)):
+                if opts.payload2:
+                    p2t = opts.payload2_type if hasattr(opts, "payload2_type") else "raw"
+                    if p2t == "inline":
+                        js = opts.payload2.read_text(encoding="utf-8",
+                                                     errors="replace")
+                        body = ("<!doctype html><html><head><meta charset='utf-8'>"
+                                "<title>bridge test</title></head><body><script>"
+                                + js + "</script></body></html>").encode("utf-8")
+                        ctype = "text/html"
+                    elif p2t == "wrap":
+                        body = ("<!doctype html><html><head><meta charset='utf-8'>"
+                                "<title>bridge test</title></head><body>"
+                                "<script src='/payload2.js'></script>"
+                                "</body></html>").encode("utf-8")
+                        ctype = "text/html"
+                    else:
+                        body = opts.payload2.read_bytes()
+                        if getattr(opts, "payload2_mime", None):
+                            ctype = opts.payload2_mime
+                        elif opts.payload2.suffix == ".js":
+                            ctype = "application/javascript"
+                        else:
+                            ctype = "text/html"
+                    status = "200 OK"
+                    events.log("serve", client_ip=client_ip, path=path,
+                               bytes=len(body), ctype=ctype)
         head = (f"HTTP/1.1 {status}\r\n"
                 f"Content-Type: {ctype}\r\n"
                 f"Content-Length: {len(body)}\r\n"
@@ -877,7 +935,7 @@ def main(argv=None):
     p.add_argument("--static-only", action="store_true", help="no DHCP; use existing network config")
     p.add_argument("--dhcp-range", default="192.168.50.2-192.168.50.20")
     p.add_argument("--dhcp-option", action="append", metavar="CODE=VALUE",
-                   help="extra DHCP option to send, e.g. 64=http://192.168.50.1/x "
+                   help="extra DHCP option to send, e.g. 64=192.168.50.1/x or 64=file:///temp/x"
                         "(64=NIS+DOMAIN->homepage, 40=NISDOMAIN->upgrade URL, "
                         "42=NTPSERVERS). Repeatable.")
     p.add_argument("--netmask", default="255.255.255.0")
@@ -896,6 +954,18 @@ def main(argv=None):
                    help="plain HTTP port (default 80)")
     p.add_argument("--inline", action="store_true",
                    help="embed the payload script in the page instead of /payload.js (untested)")
+    p.add_argument("--payload-type", default="wrap", choices=["wrap", "inline", "raw"],
+                   help="how to serve the payload: wrap in HTML, inline JS, or raw bytes (default: wrap)")
+    p.add_argument("--payload-mime", default=None,
+                   help="Content-Type for --payload-type raw (inferred from extension if omitted)")
+    p.add_argument("--payload2", type=Path, default=None,
+                   help="second payload file for a second route")
+    p.add_argument("--payload-route2", default=None,
+                   help="glob pattern for second hook (matched after primary)")
+    p.add_argument("--payload2-type", default="raw", choices=["wrap", "inline", "raw"],
+                   help="how to serve payload2: wrap in HTML, inline JS, or raw bytes (default: raw)")
+    p.add_argument("--payload2-mime", default=None,
+                   help="Content-Type for --payload2-type raw (inferred from extension if omitted)")
     p.add_argument("--dry-run", action="store_true",
                    help="force log-only even when a payload is given (this is the "
                         "default: nothing is served unless --payload is named)")
