@@ -7,6 +7,7 @@
   "debug": true,
   "guide_offset": 0,
   "guide_city": "Melbourne",
+  "warm_seconds": 0,
   "guide_url": "",
   "guide_refresh_hours": 24,
   "ntp_server": "pool.ntp.org"
