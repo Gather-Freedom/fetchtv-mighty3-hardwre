@@ -192,6 +192,10 @@ I recommend using the MITM method, up to and including Step 3. This is so you ca
 
 YOLO: Just run this.
 
+Don't have any other DHCP servers on the network as they will probably race (and beat) this one, so use a dedicated LAN segment. 
+
+Or you could try adding option 64 to your LAN's DHCP server if you want to break all your fetch boxes (and who knows what else. Honestly IOT vendors cannot be trusted. It could break your Internet fridge for all I know. Don't to this, keep it all on the one LAN segment instead.).
+
 Box off.
 ```sh
 sudo python3 fetch_inject.py --host-ip 192.168.50.1 --dhcp-option 64='mw.fetchtv.com.au/sui_redirect' --plain-http --payload-route '*sui_redirect*' --payload payload_persist.js --log events.jsonl
