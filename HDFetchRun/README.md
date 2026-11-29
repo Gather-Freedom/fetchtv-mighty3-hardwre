@@ -161,14 +161,74 @@ reversible disable: the next boot restores the stock homepage and boots the Fetc
 
 ## Install / uninstall
 
-Files are pushed over HTTP, verified by md5, then installed by a script that remounts `/usr`
-read-write only for the file swap:
+
+**Got root?**
+
+You will need root on the set top box already - refer to the Network Inject or UART instructions in ../tools.
+
+This guide hosts the HDFR files using a python simple http server for convenience. Any HTTP server accessible by the box is fine.
+
+Definitions:
+**host** is your host/device hosting the files. Example host IP is 192.168.50.1
+**target** is the FetchTV set top box. Example target IP is 192.168.50.2
+
+
+**Step 1**
+
+**HOST**
+
+Enable a simple HTTP server
 
 ```sh
-# on a host serving hdfr/build artifacts at :8090/dist
-wget -O /tmp/hdfr-stage/nxserver http://<host>:8090/dist/nxserver   # etc
-sh /tmp/hdfr-stage/install.sh /tmp/hdfr-stage
+hermes@T410:~$ git clone https://github.com/fetchtv-info/fetchtv-mighty3-hardwre
+hermes@T410:~$ cd fetchtv-mighty3-hardwre/HDFetchRun/hdfr
+hermes@T410:~/fetchtv-mighty3-hardwre/HDFetchRun/hdfr$ python3 -m http.server 8080
+Serving HTTP on 0.0.0.0 port 8080 (http://0.0.0.0:8080/) ...
 ```
+
+
+Connect to the Set top box on the root shell. We will stage HDFR in /tmp/hdrf-stage by using wget on the box.
+
+**TARGET**
+
+```sh
+cd /tmp
+mkdir hdfr-stage
+cd hdfr-stage
+wget -O /tmp/hdfr-stage/nxserver http://192.168.50.1:8080/boot/nxserver
+wget -O /tmp/hdfr-stage/install.sh http://192.168.50.1:8080/boot/install.sh
+
+wget -O /tmp/hdfr-stage/app.js http://192.168.50.1:8080/assets/app.js
+wget -O /tmp/hdfr-stage/ca-bundle.pem http://192.168.50.1:8080/assets/ca-bundle.pem
+wget -O /tmp/hdfr-stage/config.json http://192.168.50.1:8080/assets/config.json
+wget -O /tmp/hdfr-stage/index.html http://192.168.50.1:8080/assets/index.html
+wget -O /tmp/hdfr-stage/ui.css http://192.168.50.1:8080/assets/ui.css
+```
+
+Build and copy over your own hdhrd (details below) or if you trust random Internet people use the prebuilt one in the repo.
+
+```sh
+wget -O /tmp/hdfr-stage/hdfrd http://192.168.50.1:8080/hdfrd
+```
+
+
+Files are now staged. We will trigger the installer which will attempt to safely inject itself into the boot process. **If the box already has a custom nxserver wrapper, this script will replace it with the hdfr wrapper instead.**
+
+```sh
+sh-3.2# sh ./install.sh
+install: config check
+hdfrd: homepage_url http://127.0.0.1:8080/ui/ (changed)
+hdfrd 0.6.0-phase6-20261129
+install: writing boot hook (remount /usr rw)
+-rwxr-xr-x    1 root     root          3460 Jan  1 01:16 nxserver
+-rwxr-xr-x    1 root     root        860619 Jan  1 00:42 nxserver.real
+install: done - power-cycle to boot HDFR
+```
+
+
+**Uninstallation**
+
+Untested. But in theory you can copy over the uninstall script from ../boot, and it'll reverse the changes we made.
 
 `boot/uninstall.sh` restores the vendor launcher, puts `homepage_url` back and removes the tree.
 
@@ -194,6 +254,8 @@ No authentication anywhere: the HDHomeRun protocol has none, telnet is a root sh
 daemon answers every interface. LAN only — never port-forward this box.
 
 ## Building
+
+Requires **Golang 1.21** or higher.
 
 ```sh
 ./build.sh          # CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7, static, stripped
