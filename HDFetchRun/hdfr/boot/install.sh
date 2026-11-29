@@ -63,4 +63,16 @@ mv "$X/nxserver.new" "$X/nxserver" || { mount -o remount,ro /usr; fail "replace 
 sync
 mount -o remount,ro /usr
 ls -l "$X" | grep -E 'nxserver' 
+# Second-hand boxes often arrive with the vendor UI's mute latched on
+# (audio_mute=1 in the persistent audio state), which reads as a dead "no
+# sound". Clear it once here at install time. Deliberately NOT in the per-boot
+# hook (boot/nxserver): audio is an operator choice, so a later mute/volume
+# must survive reboots rather than being forced back off every boot.
+AUDIO_INI=/root/yx_config_out.ini
+if grep -q '^audio_mute=1$' "$AUDIO_INI" 2>/dev/null; then
+    sed -i 's/^audio_mute=1$/audio_mute=0/' "$AUDIO_INI"
+    sync
+    echo "install: cleared latched audio mute (audio_mute=0)"
+fi
+
 echo "install: done - power-cycle to boot HDFR"
