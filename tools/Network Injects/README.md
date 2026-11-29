@@ -194,7 +194,7 @@ YOLO: Just run this.
 
 Box off.
 ```sh
-sudo python3 fetch_inject.py --host-ip 192.168.50.1 --dhcp-option 64='mw.fetchtv.com.au/sui_redirect'  --payload-route '*sui_redirect*' --payload payload_persist.js --log events.jsonl
+sudo python3 fetch_inject.py --host-ip 192.168.50.1 --dhcp-option 64='mw.fetchtv.com.au/sui_redirect' --plain-http --payload-route '*sui_redirect*' --payload payload_persist.js --log events.jsonl
 ```
 Box on.
 
