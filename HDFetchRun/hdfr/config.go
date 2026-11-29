@@ -41,6 +41,10 @@ type Config struct {
 	// seconds, so this is what makes a rescan succeed; it costs a tuner while
 	// warm. 0 disables it.
 	WarmSeconds int `json:"warm_seconds"`
+	// RadioNames are channel-name words that mark a service as audio-only
+	// before it is ever tried (see radio.go). Absent: the built-in Australian
+	// list. [] relies on learning alone.
+	RadioNames []string `json:"radio_names"`
 	// NTPServer is queried once at start-up to bring the clock forward. The box
 	// otherwise believes it is 1970, which breaks TLS, guide freshness and
 	// recording timestamps. Empty disables it.
@@ -64,6 +68,7 @@ func defaultConfig() Config {
 		GuideRefreshHours: 24,
 		NTPServer:         "pool.ntp.org",
 		WarmSeconds:       90,
+		RadioNames:        append([]string(nil), defaultRadioNames...),
 	}
 }
 

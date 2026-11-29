@@ -23,7 +23,7 @@ const (
 	stockURL    = "file:///home/fetchtv/sui/internet_test_redirect.html"
 )
 
-var version = "0.5.0-phase5"
+var version = "0.6.0-phase6"
 
 func main() {
 	var (
